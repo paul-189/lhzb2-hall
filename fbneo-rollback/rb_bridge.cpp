@@ -97,6 +97,14 @@ EMSCRIPTEN_KEEPALIVE INT32 rb_nv_save(void){ INT32 n = rb_nv_len(); if(n <= 0) r
   if(rbNvBuf) free(rbNvBuf); rbNvBuf = (UINT8*)malloc(n); if(!rbNvBuf) return 0;
   rbNvPtr = rbNvBuf; BurnAcb = rbNvReadAcb; INT32 m = 0; BurnAreaScan(ACB_NVRAM | ACB_READ, &m);
   return (INT32)(uintptr_t)rbNvBuf; }
+// JS 写 NVRAM 用的暂存缓冲（核心自己 malloc 并长期持有，按需扩容；JS 不需要 free）。
+static UINT8* rbNvStage = NULL;
+static INT32  rbNvStageLen = 0;
+EMSCRIPTEN_KEEPALIVE INT32 rb_nv_stage(INT32 n){ if(n<=0) return 0;
+  if(rbNvStageLen < n){ if(rbNvStage) free(rbNvStage); rbNvStage=(UINT8*)malloc((size_t)n);
+    if(!rbNvStage){ rbNvStageLen=0; return 0; } rbNvStageLen=n; }
+  memset(rbNvStage,0,(size_t)rbNvStageLen); return (INT32)(uintptr_t)rbNvStage; }
+
 // 把 JS 预先写好的一整块字节灌回 NVRAM（开机后立刻调＝恢复上次 SoftDIP/高分）。1＝成功。
 EMSCRIPTEN_KEEPALIVE INT32 rb_nv_load(INT32 ptr){ if(!ptr) return 0;
   rbNvPtr = (UINT8*)(uintptr_t)ptr; BurnAcb = rbNvWriteAcb; INT32 m = 0;
