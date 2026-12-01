@@ -13,6 +13,7 @@
 #include <emscripten.h>
 #include <cstdio>
 #include <cstring>
+#include <cstdint>
 extern int bWebPaused;     // web_bridge.cpp
 extern int bWebQuit;       // web_bridge.cpp
 // step 模式状态（run.cpp 循环补丁读这些）
@@ -32,6 +33,23 @@ EMSCRIPTEN_KEEPALIVE int rb_load(void){ if(!bDrvOkay) return 0; return BurnState
 EMSCRIPTEN_KEEPALIVE int rb_input_count(void){ if(!bDrvOkay) return 0; int n=0; struct BurnInputInfo bii; while(BurnDrvGetInputInfo(&bii,n)==0) n++; return n; }
 EMSCRIPTEN_KEEPALIVE const char* rb_input_name(int i){ static struct BurnInputInfo bii; if(BurnDrvGetInputInfo(&bii,i)!=0) return ""; return bii.szName?bii.szName:""; }
 EMSCRIPTEN_KEEPALIVE int rb_set_input(int i,int v){ struct BurnInputInfo bii; if(BurnDrvGetInputInfo(&bii,i)!=0) return 0; if(!bii.pVal) return 0; *bii.pVal=(unsigned char)(v?1:0); return 1; }
+
+// ---- DIP 枚举 + 拨码字节直读直写（2026-12-01，对齐线A 的 hall_dip/hall_dip_get）----
+// BurnDIPInfo(burn.h 已核实) = { INT32 nInput; UINT8 nFlags; UINT8 nMask; UINT8 nSetting; char* szText; }
+//   nFlags==0xfe ⇒ 组头，nMask 存该组选项数；其余行 ⇒ 选项：nInput 是【输入表下标】，
+//   指向驱动里那条 BIT_DIPSWITCH 输入（pVal 就是驱动内 static DrvDips 的字节地址）。
+// 应用一个选项 = 把该字节按 (~nMask | nSetting) 改写；回读 = 读同一字节 ⇒ 可自证生效。
+EMSCRIPTEN_KEEPALIVE int rb_dip_count(void){ if(!bDrvOkay) return 0; int n=0; struct BurnDIPInfo pdi;
+  while(n<8192 && BurnDrvGetDIPInfo(&pdi,n)==0) n++; return n; }
+EMSCRIPTEN_KEEPALIVE int rb_dip_input(int i){ struct BurnDIPInfo pdi; if(BurnDrvGetDIPInfo(&pdi,i)!=0) return -1; return pdi.nInput; }
+EMSCRIPTEN_KEEPALIVE int rb_dip_flags(int i){ struct BurnDIPInfo pdi; if(BurnDrvGetDIPInfo(&pdi,i)!=0) return -1; return pdi.nFlags; }
+EMSCRIPTEN_KEEPALIVE int rb_dip_mask(int i){ struct BurnDIPInfo pdi; if(BurnDrvGetDIPInfo(&pdi,i)!=0) return -1; return pdi.nMask; }
+EMSCRIPTEN_KEEPALIVE int rb_dip_setting(int i){ struct BurnDIPInfo pdi; if(BurnDrvGetDIPInfo(&pdi,i)!=0) return -1; return pdi.nSetting; }
+EMSCRIPTEN_KEEPALIVE const char* rb_dip_text(int i){ static struct BurnDIPInfo pdi;
+  if(BurnDrvGetDIPInfo(&pdi,i)!=0) return ""; return pdi.szText?pdi.szText:""; }
+// 输入项 pVal 的堆地址：JS 用 HEAPU8 直接读写（拨码字节＝BIT_DIPSWITCH 项的 pVal）。0=无效。
+EMSCRIPTEN_KEEPALIVE int rb_input_val_addr(int i){ struct BurnInputInfo bii;
+  if(BurnDrvGetInputInfo(&bii,i)!=0) return 0; return (int)(unsigned long long)(uintptr_t)bii.pVal; }
 
 // ---- 同步单帧（rollback-netcode Game.step 用，同步非ASYNCIFY）----
 // 直调 BurnDrvFrame：它读驱动输入锁存（rb_set_input 已写），不调 InputMake（ burner 实时轮询），
