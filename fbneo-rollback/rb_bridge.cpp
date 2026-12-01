@@ -75,5 +75,32 @@ EMSCRIPTEN_KEEPALIVE INT32 rb_audnext(void){ void* p=(void*)nAudNextSound; retur
 EMSCRIPTEN_KEEPALIVE INT32 rb_drvwidth(void){ INT32 w=0,h=0; BurnDrvGetVisibleSize(&w,&h); return w; }
 EMSCRIPTEN_KEEPALIVE INT32 rb_drvheight(void){ INT32 w=0,h=0; BurnDrvGetVisibleSize(&w,&h); return h; }
 
+
+// ---- NVRAM 持久化（NeoGeo BIOS 的 SoftDIP/高分存在这里；写法照 src/burner/nvram.cpp）----
+// 出处 src/burn/state.h（经 burner.h→burn.h→state.h 可见）：
+//   struct BurnArea { void *Data; UINT32 nLen; INT32 nAddress; char *szName; };
+//   extern INT32 (__cdecl *BurnAcb)(struct BurnArea* pba);
+//   INT32 BurnAreaScan(INT32 nAction, INT32* pnMin);
+//   ACB_READ=(1<<0) ACB_WRITE=(1<<1) ACB_NVRAM=(1<<3)
+static UINT8* rbNvPtr = NULL;
+static UINT8* rbNvBuf = NULL;
+static INT32  rbNvLen = 0;
+static INT32 __cdecl rbNvLenAcb(struct BurnArea* pba){ rbNvLen += (INT32)pba->nLen; return 0; }
+static INT32 __cdecl rbNvReadAcb(struct BurnArea* pba){ if(rbNvPtr && pba->nLen){ memcpy(rbNvPtr, pba->Data, pba->nLen); rbNvPtr += pba->nLen; } return 0; }
+static INT32 __cdecl rbNvWriteAcb(struct BurnArea* pba){ if(rbNvPtr && pba->nLen){ memcpy(pba->Data, rbNvPtr, pba->nLen); rbNvPtr += pba->nLen; } return 0; }
+
+// 本驱动 NVRAM 总字节数（0＝该机台没有 NVRAM，例如大部分非 NeoGeo）
+EMSCRIPTEN_KEEPALIVE INT32 rb_nv_len(void){ INT32 nMin = 0; rbNvLen = 0; BurnAcb = rbNvLenAcb;
+  BurnAreaScan(ACB_NVRAM | ACB_READ, &nMin); return rbNvLen; }
+// 把当前 NVRAM 收进内部缓冲，返回其堆地址（JS 用 HEAPU8.subarray 取字节）。0＝失败。
+EMSCRIPTEN_KEEPALIVE INT32 rb_nv_save(void){ INT32 n = rb_nv_len(); if(n <= 0) return 0;
+  if(rbNvBuf) free(rbNvBuf); rbNvBuf = (UINT8*)malloc(n); if(!rbNvBuf) return 0;
+  rbNvPtr = rbNvBuf; BurnAcb = rbNvReadAcb; INT32 m = 0; BurnAreaScan(ACB_NVRAM | ACB_READ, &m);
+  return (INT32)(uintptr_t)rbNvBuf; }
+// 把 JS 预先写好的一整块字节灌回 NVRAM（开机后立刻调＝恢复上次 SoftDIP/高分）。1＝成功。
+EMSCRIPTEN_KEEPALIVE INT32 rb_nv_load(INT32 ptr){ if(!ptr) return 0;
+  rbNvPtr = (UINT8*)(uintptr_t)ptr; BurnAcb = rbNvWriteAcb; INT32 m = 0;
+  BurnAreaScan(ACB_NVRAM | ACB_WRITE, &m); return 1; }
+
 } // extern "C"
 #endif
